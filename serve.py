@@ -9,7 +9,7 @@ import datetime, http.server, json, os, re, sys, threading, time, urllib.error, 
 import yt_dlp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8004
+PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), 8004))
 YEARS_BACK = 2
 REFRESH = 3600   # seconds between reads of the channels
 # Each channel (its sets are on both its Videos and its Live tabs: HÖR streams most of its sets live), and how to tell a set filmed in its own studio from its title (events filmed
@@ -137,5 +137,14 @@ class Page(http.server.SimpleHTTPRequestHandler):
             answer.close()
     def log_message(self, *args): pass
 
+# python serve.py --write-sets: read the channels once, save the list as sets.json beside the page and stop.
+# The hosted copy of the page (GitHub Pages) has no server, so it reads that file instead; GitHub
+# runs this every day (.github/workflows/sets.yml) so new uploads still show up.
+if '--write-sets' in sys.argv:
+    read_channels()
+    if not sets: sys.exit('no sets read: sets.json left as it was')
+    with open(os.path.join(HERE, 'sets.json'), 'w', encoding='utf-8') as out:
+        json.dump({'sets': sets, 'updated': updated, 'reading': False, 'complete': True}, out, ensure_ascii=False, separators=(',', ':'))
+    sys.exit(0)
 threading.Thread(target=keep_reading, daemon=True).start()
 http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Page).serve_forever()

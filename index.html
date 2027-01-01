@@ -354,7 +354,8 @@ function markPlaying() {
 }
 async function readSets() {
   try {
-    const answer = await (await fetch('/sets.json', { cache: 'no-store' })).json();
+    // The live list from the page server; the hosted copy has none, so it reads the saved file beside the page.
+    const answer = await fetch('/sets.json', { cache: 'no-store' }).then(reply => reply.json()).catch(() => fetch('sets.json', { cache: 'no-store' }).then(reply => reply.json()));
     const finished = answer.complete && !setsComplete;
     setsComplete = answer.complete;
     if (finished) filterSets();
