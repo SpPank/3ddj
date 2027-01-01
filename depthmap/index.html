@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text box</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;700&display=swap">
+<style>
+  :root {
+    --gap: 40px;    /* playhead line to form box; the space below the box is double this */
+    --box: 54px;    /* form box height */
+  }
+  body {
+    margin: 0;
+    box-sizing: border-box;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--gap);
+    background: #000;
+    color: #bbb;
+    font: 18px Jost, system-ui, sans-serif;
+  }
+  body.watching { justify-content: flex-end; padding-bottom: calc(var(--gap) * 2); }
+  #link {
+    box-sizing: border-box;
+    display: block;
+    height: var(--box);
+    width: min(600px, calc(100vw - 112px));   /* wide enough for its whole hint; leaves room for the red X */
+    padding: 14px 16px;
+    font: inherit;
+    color: #fff;
+    background: #000;
+    border: 1px solid #888;
+    border-radius: 6px;
+  }
+  #link::placeholder { color: #999; }
+  #link:focus, #playhead:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #stage {
+    position: relative;
+    width: min(calc(100vw - 32px), calc((100vh - var(--gap) * 3 - var(--box)) * 16 / 9));
+    aspect-ratio: 16 / 9;
+  }
+  #screen { isolation: isolate; height: 100%; } /* isolated so Chrome can capture just this part */
+  #depth { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); touch-action: none; }
+  /* Chrome films the mouse cursor along with the video, so over the picture the real cursor is
+     hidden and a ring drawn by the page stands in for it: the page's own drawings aren't filmed. */
+  #stage, #screen, #depth { cursor: none; }
+  #pointer { position: absolute; width: 14px; height: 14px; margin: -9px 0 0 -9px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0008; pointer-events: none; opacity: 0; }
+  #pointer.on { opacity: 0.9; }
+  #pointer.down { background: #fff; }
+  #home { visibility: hidden; }
+  #stage.away #home { visibility: visible; }
+  iframe { position: absolute; width: 100%; height: 100%; border: 0; }
+  #playhead::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #f03; }
+  #form { position: relative; }
+  #random {   /* under the box: plays a random set from the three channels */
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 0;
+    padding: 6px 14px;
+    font: 14px/1 Jost, system-ui, sans-serif;
+    color: #fff;
+    background: #000;
+    border: 1px solid #888;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  #random:hover, #mute:hover { background: #444; }
+  #mute {   /* beside "random": sound off and on */
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 80px;
+    padding: 6px 14px;
+    font: 14px/1 Jost, system-ui, sans-serif;
+    color: #fff;
+    background: #000;
+    border: 1px solid #888;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  #mute[aria-pressed="true"] { color: #000; background: #fff; }
+  #mute:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #random:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #title {   /* covers the link with the video's title until the box is clicked */
+    position: absolute;
+    inset: 1px;
+    padding: 14px 16px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: #fff;
+    background: #000;
+    border-radius: 5px;
+    pointer-events: none;
+  }
+  #link:focus + #title, #title:empty { display: none; }
+  #error {
+    position: absolute;
+    left: calc(100% + 8px);
+    top: calc(50% - 16px);
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font: bold 20px Jost, system-ui, sans-serif;
+    color: #f03;
+    background: none;
+    border: 0;
+    cursor: help;
+  }
+  #tooltip {
+    position: fixed;
+    max-width: min(320px, calc(100vw - 16px));
+    box-sizing: border-box;
+    padding: 6px 10px;
+    font-size: 14px;
+    color: #fff;
+    background: #222;
+    border: 1px solid #555;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  #layers {   /* joined buttons in the top left corner */
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    display: flex;
+    border: 1px solid #888;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  #layers button {
+    width: 76px;
+    padding: 8px 0;
+    font: 14px/1.3 Jost, system-ui, sans-serif;
+    color: #fff;
+    background: #2a2a2a;
+    border: 0;
+    cursor: pointer;
+  }
+  #layers button + button { border-left: 1px solid #888; }
+  #layers button.off { color: #999; background: #000; }
+  #layers button:hover { background: #444; }
+  #layers button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+  #layers b { display: block; }
+  #cutoff {   /* under the buttons: how sure the page must be that a spot is the DJ */
+    position: fixed;
+    top: 84px;
+    left: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 14px/1 Jost, system-ui, sans-serif;
+    color: #fff;
+  }
+  #cutoff input { width: 220px; margin: 0; accent-color: #fff; cursor: pointer; }
+  #cutoff output { width: 3ch; color: #999; }
+  .sexSign { font: 17px/1 "Segoe UI Symbol", "DejaVu Sans", system-ui, sans-serif; }   /* ♀ and ♂ in place of the words */
+  #sex, #sex2 {   /* under the fader: what the page reads the DJ as, from female (0) to male (1). A reading: nobody sets it */
+    position: fixed;
+    top: 114px;
+    left: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font: 14px/1 Jost, system-ui, sans-serif;
+    color: #fff;
+  }
+  #look {   /* under that: the switch between the lit look and the constant one */
+    position: fixed;
+    top: 138px;
+    left: 16px;
+    display: flex;
+    align-items: center;
+    font: 14px/1 Jost, system-ui, sans-serif;
+    color: #fff;
+  }
+  #look button { margin-left: 10px; padding: 5px 10px; font: inherit; color: #999; background: #000; border: 1px solid #888; border-radius: 6px; cursor: pointer; }
+  #look button + button { margin-left: -1px; border-radius: 0 6px 6px 0; }
+  #look button:first-of-type { border-radius: 6px 0 0 6px; }
+  #look button[aria-pressed="true"] { color: #000; background: #fff; }
+  #look button:hover { background: #444; color: #fff; }
+  #look button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #sex2 { top: 166px; }   /* the second DJ's, when there is one */
+  #sex2[hidden] { display: none; }
+  #fps { position: fixed; top: 190px; left: 16px; font: 14px/1 Jost, system-ui, sans-serif; color: #fff; }   /* how many times a second the figure is updated */
+  #fps output { color: #999; margin-left: 10px; }
+  #sets { position: fixed; top: 16px; right: 16px; bottom: 16px; width: 300px; display: flex; flex-direction: column; font: 14px/1.3 Jost, system-ui, sans-serif; color: #fff; }   /* the channels' sets, read live; a click plays one */
+  #setsSearch { width: calc(100% - 36px); box-sizing: border-box; height: 28px; margin: -4px 0 6px; padding: 0 8px 0 30px; background: #000 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23999' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='6.5' cy='6.5' r='4.8'/%3E%3Cpath d='M10.2 10.2 14.5 14.5'/%3E%3C/svg%3E") no-repeat 9px center; border: 1px solid #555; border-radius: 4px; color: #fff; font: 14px Jost, system-ui, sans-serif; }   /* in place of a heading: narrows the list as you type */
+  #setsSearch:focus-visible { outline: 2px solid #fff; outline-offset: -1px; }
+  #sets li[hidden] { display: none; }
+  #sets #setsFold { position: absolute; top: -4px; right: 0; width: 28px; height: 28px; padding: 0; border: 1px solid #555; border-radius: 4px; background: #000; color: #fff; font: 20px/1 Jost, system-ui, sans-serif; text-align: center; }   /* tucks the list away to the right edge, and brings it back */
+  #sets #setsFold:hover { background: #444; }
+  #sets.folded { width: 28px; bottom: auto; }
+  #sets.folded > :not(#setsFold) { display: none; }
+  #sets p { margin: 0 0 8px; color: #999; font-size: 12px; }
+  #sets ol { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; border-top: 1px solid #333; }
+  #sets button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-bottom: 1px solid #222; background: #000; color: #ddd; font: inherit; cursor: pointer; }
+  #sets button small { display: block; color: #888; font-size: 11px; }
+  #sets button:hover { background: #222; }
+  #sets button.on { background: #333; color: #fff; }
+  #sets button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  #nudge { position: fixed; top: 258px; left: 16px; display: flex; align-items: center; gap: 10px; font: 14px/1 Jost, system-ui, sans-serif; color: #fff; }   /* moves the decks' edge toward the DJ or the camera, by hand */
+  #nudge input { width: 120px; margin: 0; accent-color: #fff; cursor: pointer; }
+  #nudge output { width: 6ch; color: #999; }
+  #turn { position: fixed; top: 280px; left: 16px; display: flex; align-items: center; gap: 10px; font: 14px/1 Jost, system-ui, sans-serif; color: #fff; }   /* turns the decks' edge, by hand */
+  #turn input { width: 120px; margin: 0; accent-color: #fff; cursor: pointer; }
+  #turn output { width: 6ch; color: #999; }
+  #wall { position: fixed; top: 304px; left: 16px; display: flex; align-items: center; gap: 10px; font: 14px/1 Jost, system-ui, sans-serif; color: #fff; }   /* what the LED wall behind the DJ plays */
+  #wall input[type=url] { width: 220px; font: 13px Jost, system-ui, sans-serif; color: #fff; background: #111; border: 1px solid #555; border-radius: 4px; padding: 2px 6px; }
+  #wall output { color: #999; }
+  #wall select { width: 190px; font: 13px Jost, system-ui, sans-serif; color: #fff; background: #111; border: 1px solid #555; border-radius: 4px; padding: 2px 4px; cursor: pointer; }
+  #beat { position: fixed; top: 236px; left: 16px; display: flex; align-items: center; gap: 10px; font: 14px/1 Jost, system-ui, sans-serif; color: #fff; }   /* how easily the bass sets the strobe off */
+  #beat input { width: 120px; margin: 0; accent-color: #fff; cursor: pointer; }
+  #beat output { width: 3ch; color: #999; }
+  .sexBar { position: relative; width: 120px; height: 2px; background: #666; }
+  .sexBar i { position: absolute; top: -5px; left: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; transition: left 0.3s; }
+  [data-state="waiting"] .sexBar i { background: #666; }
+  #sex output, #sex2 output { color: #999; }
+</style>
+</head>
+<body>
+  <div id="stage" hidden>
+    <div id="screen"><iframe title="YouTube video" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <canvas id="depth" hidden></canvas>
+    <div id="pointer"></div>
+    <input type="range" id="playhead" aria-label="Playhead" min="0" max="1" value="0">
+    <div id="hint">Space to play</div>
+    <div id="home">"H" for home position</div>
+  </div>
+  <div id="form">
+    <input type="text" id="link" aria-label="Text box" placeholder="Paste YouTube DJ set URL: The Lot Radio, HÖR, Ice House Radio, etc…" autofocus>
+    <div id="title"></div>
+    <button type="button" id="error" hidden>✕</button>
+    <button type="button" id="random" aria-label="Play a random DJ set from The Lot Radio, HÖR or Ice House Radio">random</button>
+    <button type="button" id="mute" aria-pressed="false" aria-label="Mute the sound">mute</button>
+  </div>
+  <div id="layers" role="group" aria-label="Show or hide">
+    <button type="button" data-layer="source"><b>source</b><span>hide</span></button>
+    <button type="button" data-layer="outline"><b>outline</b><span>hide</span></button>
+    <button type="button" data-layer="stick"><b>stick</b><span>hide</span></button>
+    <button type="button" data-layer="points"><b>points</b><span>show</span></button>
+    <button type="button" data-layer="mesh"><b>mesh</b><span>show</span></button>
+    <button type="button" data-layer="table"><b>table</b><span>hide</span></button>
+    <button type="button" data-layer="screen"><b>screen</b><span>hide</span></button>
+  </div>
+  <div id="look" role="group" aria-label="How surfaces are drawn: lit by the two lamps, or the picture at its own constant brightness">look <button type="button" data-look="lit">lit</button><button type="button" data-look="constant">constant</button></div>
+  <div id="sex" role="status" data-state="waiting" aria-label="What the page reads the DJ as, from 0 (female) to 1 (male)"><span class="sexSign" aria-hidden="true">♀</span> <span class="sexBar"><i></i></span> <span class="sexSign" aria-hidden="true">♂</span> <output></output></div>
+  <label id="nudge">edge <input type="range" min="-30" max="30" step="1" value="0" aria-label="Move the decks' edge toward the camera (left) or toward the DJ (right), in centimeters"> <output>0 cm</output></label>
+  <label id="turn">edge rotate <input type="range" min="-100" max="100" step="1" value="0" aria-label="Turn the decks' edge, from 30 degrees one way to 30 degrees the other: fine near the middle, coarse toward the ends. Double-click for none"> <output>0°</output></label>
+  <label id="wall">wall <select aria-label="What the LED wall behind the DJ plays, always without sound"><option value="">off</option><option value="obs">OBS Virtual WebCam</option><option value="url">video URL</option><option value="file">local video</option></select><input type="url" placeholder="paste a video link, then Enter" aria-label="A video link for the LED wall" hidden><input type="file" accept="video/*" hidden><output></output></label>
+  <label id="beat">strobe <input type="range" min="0" max="100" value="50" aria-label="How easily a beat in the bass sets off the white strobe"> <output>50</output></label>
+  <div id="fps" aria-label="How many times a second the picture is updated">fps <output>–</output></div>
+  <nav id="sets" aria-label="Sets from The Lot Radio, HÖR and Ice House Radio"><button type="button" id="setsFold" aria-label="Hide the sets" aria-expanded="true">›</button><input type="search" id="setsSearch" aria-label="Search the sets by DJ, channel or date" autocomplete="off" spellcheck="false"><p>Reading the channels…</p><ol></ol></nav>
+  <label id="cutoff">threshold <input type="range" min="5" max="95" value="50" aria-label="How sure the page must be that a spot is part of the DJ"> <output>50</output></label>
+  <div id="tooltip" role="tooltip" hidden></div>
+
+<script>
+// The DJ page, started over: its look, its controls and menus, the player and the list of sets.
+// The video is turned into 3D with an AI depth map: for every dot of the picture, a model guesses
+// how far away it is, and the picture is laid on that surface (see "Depth" below).
+const [stage, player, playhead, hint, input, titleBox, errorX, tooltip] =
+  ['#stage', 'iframe', '#playhead', '#hint', '#link', '#title', '#error', '#tooltip'].map(s => document.querySelector(s));
+let playing = false;
+// The sets: every set filmed in The Lot Radio's, HÖR's and Ice House Radio's own studios over
+// the last two years, newest first, read live from the channels' YouTube pages by the page's
+// server (serve.py, /sets.json; it reads them again every hour, so new uploads show up on their
+// own). Nothing is listed in the page itself. They're shown in the panel on the right; a click
+// plays one. The "random" button picks a channel at random, then one of its sets.
+let liveSets = [], setsComplete = false;
+const setsPanel = document.querySelector('#sets'), setsList = setsPanel.querySelector('ol'), setsNote = setsPanel.querySelector('p');
+// The search box keeps the sets whose title, channel or date has every word typed in it (case and
+// accents don't matter: "hor" finds HÖR).
+const setsSearch = document.querySelector('#setsSearch');
+const plain = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function filterSets() {
+  const words = plain(setsSearch.value).split(/\s+/).filter(Boolean);
+  let shown = 0;
+  for (const item of setsList.children) {
+    const show = words.every(word => item.dataset.find.includes(word));
+    item.hidden = !show;
+    shown += show;
+  }
+  if (liveSets.length) setsNote.textContent = (words.length ? `${shown} of ${liveSets.length} sets` : `${liveSets.length} sets, newest first`) + (setsComplete ? '' : ' · reading older ones…');
+}
+setsSearch.oninput = filterSets;
+function showSets() {
+  setsList.replaceChildren(...liveSets.map(set => {
+    const item = document.createElement('li'), button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.id = set.id;
+    button.innerHTML = '<small></small><span></span>';
+    button.querySelector('small').textContent = `${set.date} · ${set.channel}`;
+    button.querySelector('span').textContent = set.title;
+    button.onclick = () => { input.value = `https://www.youtube.com/watch?v=${set.id}`; input.dispatchEvent(new Event('input')); };
+    item.dataset.find = plain(`${set.title} ${set.channel} ${set.date}`);
+    item.append(button);
+    return item;
+  }));
+  markPlaying();
+}
+function markPlaying() {
+  for (const button of setsList.querySelectorAll('button')) button.classList.toggle('on', button.dataset.id === videoId);
+}
+async function readSets() {
+  try {
+    const answer = await (await fetch('/sets.json', { cache: 'no-store' })).json();
+    const finished = answer.complete && !setsComplete;
+    setsComplete = answer.complete;
+    if (finished) filterSets();
+    if (answer.sets.length && answer.sets.length !== liveSets.length) {
+      liveSets = answer.sets;
+      showSets();
+      filterSets();
+    } else if (!answer.sets.length) setsNote.textContent = answer.reading ? 'Reading the channels…' : 'No sets found';
+    // The server shows the newest sets within seconds, then reads back two years: until it's done, ask again soon.
+    setTimeout(readSets, answer.complete ? 3600000 : 10000);
+  } catch {
+    setsNote.textContent = 'Sets need the page server (serve.py)';
+  }
+}
+readSets();
+// The arrow tucks the list away against the right edge, and brings it back; remembered.
+const setsFold = document.querySelector('#setsFold');
+function foldSets(folded) {
+  setsPanel.classList.toggle('folded', folded);
+  setsFold.textContent = folded ? '‹' : '›';
+  setsFold.ariaLabel = folded ? 'Show the sets' : 'Hide the sets';
+  setsFold.ariaExpanded = String(!folded);
+  try { localStorage.setItem('setsFolded', folded ? '1' : ''); } catch {}
+}
+setsFold.onclick = () => foldSets(!setsPanel.classList.contains('folded'));
+try { foldSets(localStorage.getItem('setsFolded') === '1'); } catch {}
+document.querySelector('#random').onclick = () => {
+  const channels = [...new Set(liveSets.map(set => set.channel))];
+  if (!channels.length) return;
+  const channel = channels[Math.floor(Math.random() * channels.length)], sets = liveSets.filter(set => set.channel === channel && set.id !== videoId);
+  const id = sets[Math.floor(Math.random() * sets.length)]?.id;
+  if (!id) return;
+  input.value = `https://www.youtube.com/watch?v=${id}`;
+  input.dispatchEvent(new Event('input'));
+};
+// Pasting a link plays it in the one player, replacing whatever was there.
+input.addEventListener('input', () => {
+  const link = input.value;
+  const id = link.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})(?![\w-])/)?.[1];
+  showError(id || !link ? '' : "That isn't a YouTube video link.");
+  titleBox.hidden = !id;
+  if (!id) return;
+  titleBox.textContent = '';
+  const start = 0;   // every video plays from the beginning, whatever start time the link carries
+  loadVideo(id, start);
+  stage.hidden = false;
+  document.body.classList.add('watching');
+  checkCursor();
+  input.blur();
+  startDepth();
+});
+
+input.onfocus = () => input.select();   // so the next paste replaces the old link
+document.onpaste = event => {           // a link can be pasted without clicking the box
+  if (event.target === input || event.target.closest?.('input, textarea, select, [contenteditable]')) return;   // a paste into the wall link box (or any other box) is not a new set
+  input.value = event.clipboardData.getData('text');
+  input.dispatchEvent(new Event('input'));
+};
+
+// The box and playhead show while the cursor is below the picture (or on its bottom edge).
+let cursorY = 0;
+function checkCursor(y = cursorY) {
+  cursorY = y;
+  document.body.classList.toggle('below', y > stage.getBoundingClientRect().bottom - 8);
+}
+document.onpointermove = document.onpointerdown = event => checkCursor(event.clientY);
+document.documentElement.onpointerleave = () => checkCursor(0);
+
+// Errors show as a red X, with the message in a tooltip at the cursor.
+function showError(text) {
+  errorX.hidden = !text;
+  errorX.ariaLabel = tooltip.textContent = text;
+  tooltip.hidden = true;
+}
+function showTooltip(event) {
+  const spot = errorX.getBoundingClientRect();
+  tooltip.hidden = false;
+  tooltip.style.left = Math.min((event.clientX || spot.right) + 12, innerWidth - tooltip.offsetWidth - 8) + 'px';
+  tooltip.style.top = Math.min((event.clientY || spot.top) + 16, innerHeight - tooltip.offsetHeight - 8) + 'px';
+}
+errorX.onpointermove = errorX.onclick = errorX.onfocus = showTooltip;
+errorX.onpointerleave = errorX.onblur = () => tooltip.hidden = true;
+
+// YouTube's own controls are off, so the page talks to the player directly.
+const send = data => player.contentWindow.postMessage(JSON.stringify({ id: 1, channel: 'widget', ...data }), '*');
+const tell = (func, ...args) => send({ event: 'command', func, args });
+// The mute button: sound off and on. It's remembered in this browser, and kept when a new video
+// starts (the page mutes each video for a moment as it starts, and only turns it back up if this is off).
+let muted = false;
+try { muted = localStorage.getItem('muted') === '1'; } catch {}
+const applyMute = () => {
+  tell(muted ? 'mute' : 'unMute');
+  const button = document.querySelector('#mute');
+  button.setAttribute('aria-pressed', muted);
+  button.textContent = muted ? 'unmute' : 'mute';
+  button.setAttribute('aria-label', muted ? 'Turn the sound back on' : 'Mute the sound');
+};
+document.querySelector('#mute').onclick = () => {
+  muted = !muted;
+  try { localStorage.setItem('muted', muted ? '1' : '0'); } catch {}
+  applyMute();
+};
+if (muted) applyMute();   // the button shows how it was left
+let listening = false;   // only once the newly loaded player is up: nothing left over from the one before
+player.onload = () => { listening = true; send({ event: 'listening' }); };
+
+// YouTube has two addresses for its player, and they don't behave the same. The privacy one keeps
+// playing DJ sets that the usual one stops after a few seconds, but it never knows who is signed
+// in, and some videos only play for people who are. So each video is tried on both, in this order.
+const HOSTS = ['www.youtube-nocookie.com', 'www.youtube.com'];
+let host = 0, bestHost = 0;   // the one in use, and the one that last played this video
+
+// YouTube shows its own title and buttons over the picture for a few seconds whenever a video
+// starts, resumes or jumps, and the page can't switch that off. So the video starts a little
+// early with the sound off, the last picture stays up, and the page joins in once that's gone.
+const RUN_UP = 4;           // seconds before the wanted spot that the video starts from
+const OVERLAY_TIME = 3.5;   // seconds that YouTube's title and buttons stay up
+const HOLD_LIMIT = 9;       // seconds after which the page joins in regardless
+let hold = null;            // { until: the video's second to join in at, asked: when, started: when it began to play }
+function playFrom(time) {
+  hold = { until: time, asked: performance.now() };
+  tell('mute');
+  tell('seekTo', Math.max(0, time - RUN_UP), true);
+  tell('playVideo');
+}
+function joinIn() {
+  hold = null;
+  bestHost = host;
+  if (!muted) tell('unMute');   // the sound comes back on, unless the mute button is on
+}
+
+let videoId = '', stopped = false, stopTimer = 0;
+function loadVideo(id, start, tryHost = id === videoId ? bestHost : 0) {
+  videoId = id;
+  markPlaying();   // the set playing is marked in the list on the right
+  host = tryHost;
+  listening = false;
+  hold = { until: start, asked: performance.now() };
+  uncover();   // until it plays, in case YouTube needs a click or sign-in
+  setStopped(false);
+  player.src = `https://${HOSTS[host]}/embed/${id}?enablejsapi=1&origin=${location.origin}&widgetid=1&autoplay=1&mute=1&controls=0&disablekb=1&iv_load_policy=3&rel=0&start=${Math.max(0, start - RUN_UP)}`;
+}
+function setStopped(value) {
+  stopped = value;
+  document.body.classList.toggle('stopped', value);   // keeps the box and its red X in view
+}
+// Shows YouTube's own player and lets clicks through to it.
+function uncover() {
+  clearTimeout(stopTimer);
+  player.style.pointerEvents = '';
+}
+// YouTube sometimes ends playback itself. Say so, instead of leaving a frozen picture.
+function videoStopped(reason) {
+  if (stopped) return;
+  const spot = Math.floor(hold?.until ?? playhead.value);
+  if (host + 1 < HOSTS.length) return loadVideo(videoId, spot, host + 1);   // try YouTube's other address
+  bestHost = 0;
+  hold = null;
+  setStopped(true);
+  uncover();
+  setPlaying(false);
+  showError(reason === 'auth' || reason === 101 || reason === 150
+    ? "YouTube only plays this video on other pages for people signed in to YouTube in this browser."
+    : reason === 153 ? "YouTube doesn't allow this video to play on other pages."
+    : `YouTube stopped this video${reason ? ` (${reason})` : ''}. Press space to try again from the same spot. Signing in to YouTube in this browser, or pausing YouTube in other tabs, may help.`);
+}
+
+window.addEventListener('message', event => {
+  if (event.source !== player.contentWindow || typeof event.data !== 'string' || !listening) return;
+  const { event: kind, info } = JSON.parse(event.data);
+  if (kind === 'onError') return videoStopped(info);
+  if (info?.videoData?.errorCode) return videoStopped(info.videoData.errorCode);
+  if (info?.playerState !== undefined) {
+    setPlaying(info.playerState === 1 || info.playerState === 3);   // playing or buffering
+    if (hold && info.playerState === 1) hold.started ??= performance.now();
+    clearTimeout(stopTimer);
+    // "Not started" is normal for a moment while loading, or an ad: only then show YouTube's player.
+    if (info.playerState === -1) stopTimer = setTimeout(uncover, 1500);
+    if (playing) {
+      if (stopped) showError('');
+      setStopped(false);
+      player.style.pointerEvents = 'none';   // from here on, clicks come to this page
+      tell('unloadModule', 'captions');
+    }
+  }
+  if (info?.videoData?.title) titleBox.textContent = info.videoData.title;
+  if (info?.duration) playhead.max = info.duration;
+  if (info?.currentTime !== undefined && hold) {   // join in once the video is at the spot and YouTube's buttons are gone
+    const now = performance.now();
+    if ((info.currentTime >= hold.until && now - hold.started >= OVERLAY_TIME * 1000) || now - hold.asked > HOLD_LIMIT * 1000) joinIn();
+  } else if (info?.currentTime !== undefined && !playhead.matches(':active')) showPlayhead(info.currentTime);
+});
+
+function showPlayhead(time = playhead.value) {
+  playhead.value = time;
+  playhead.style.setProperty('--played', playhead.value / playhead.max * 100 + '%');
+}
+playhead.oninput = () => showPlayhead();
+playhead.onchange = () => { playFrom(+playhead.value); setPlaying(true); };
+playhead.onpointerup = () => playhead.blur();
+
+// ---- The controls on the left ----
+// The buttons in the top left: each shows or hides one part of the picture. Kept in this browser.
+const shown = { source: true, outline: true, stick: true, points: false, mesh: false, table: true, lights: true, screen: true };
+try {
+  const saved = JSON.parse(localStorage.getItem('layers')) ?? {};
+  for (const layer in shown) if (typeof saved[layer] === 'boolean') shown[layer] = saved[layer];
+} catch {}   // nothing usable saved: the usual settings
+const keepShown = () => { try { localStorage.setItem('layers', JSON.stringify(shown)); } catch {} };   // private windows may refuse
+for (const button of document.querySelectorAll('#layers button')) {
+  const { layer } = button.dataset;
+  const label = () => {
+    button.classList.toggle('off', !shown[layer]);
+    button.querySelector('span').textContent = shown[layer] ? 'hide' : 'show';
+  };
+  label();
+  button.onclick = () => { shown[layer] = !shown[layer]; label(); keepShown(); redraw(); };
+}
+// The look switch: lit by the lamps, or the picture at its own brightness.
+{
+  const buttons = [...document.querySelectorAll('#look button')];
+  const press = () => { for (const button of buttons) button.setAttribute('aria-pressed', (button.dataset.look === 'lit') === shown.lights); };
+  for (const button of buttons) button.onclick = () => { shown.lights = button.dataset.look === 'lit'; press(); keepShown(); };
+  press();
+}
+// The sliders, each with its reading beside it. Threshold and strobe are kept in this browser;
+// the two edge sliders are each set's own, so they start at 0.
+const slider = (box, say, keep) => {
+  const fader = document.querySelector(box + ' input'), shows = document.querySelector(box + ' output');
+  if (keep) { const saved = Number(localStorage.getItem(keep)); if (localStorage.getItem(keep) !== null && saved >= +fader.min && saved <= +fader.max) fader.value = saved; }
+  const update = () => { shows.textContent = say(+fader.value); if (keep) try { localStorage.setItem(keep, fader.value); } catch {} };
+  fader.addEventListener('input', update);
+  update();
+  return fader;
+};
+slider('#cutoff', v => v, 'threshold').ondblclick = function () { this.value = 50; this.dispatchEvent(new Event('input')); };
+slider('#beat', v => v, 'beat');
+slider('#nudge', v => `${v > 0 ? '+' : ''}${v} cm`);
+// Edge rotate: up to 30 degrees either way, on an exponential curve (half way along is about 5.5).
+const EDGE_TURN_MOST = 30, EDGE_TURN_CURVE = 3;
+const turnDegrees = v => Math.sign(v) * EDGE_TURN_MOST * (Math.exp(EDGE_TURN_CURVE * Math.abs(v) / 100) - 1) / (Math.exp(EDGE_TURN_CURVE) - 1);
+slider('#turn', v => { const d = turnDegrees(v); return `${d > 0 ? '+' : ''}${d.toFixed(Math.abs(d) < 10 ? 1 : 0)}°`; }).ondblclick = function () { this.value = 0; this.dispatchEvent(new Event('input')); };
+// The wall menu: a link box shows for "video URL", and "local video" asks for a file.
+{
+  const pick = document.querySelector('#wall select'), link = document.querySelector('#wall input[type=url]'), file = document.querySelector('#wall input[type=file]');
+  pick.value = localStorage.getItem('wallFeed') ?? '';
+  link.value = localStorage.getItem('wallLink') ?? '';
+  if (pick.value === 'file') pick.value = '';   // a file has to be picked again
+  const update = () => { link.hidden = pick.value !== 'url'; try { localStorage.setItem('wallFeed', pick.value); } catch {} };
+  pick.onchange = () => { update(); if (pick.value === 'file') file.click(); if (pick.value === 'url') link.focus(); };
+  file.oncancel = () => { if (!file.files.length) { pick.value = ''; update(); } };
+  link.onchange = () => { try { localStorage.setItem('wallLink', link.value.trim()); } catch {} };
+  update();
+}
+
+// ---- Depth ----
+// Pages can't read YouTube's pixels, so the player's part of the tab is captured (Chrome asks
+// first). Each captured frame goes to Depth Anything V2 (small), run on the graphics card, which
+// says for every dot how far away it is, as a relative number. That's turned into meters, laid
+// out through the camera's wide lens, and drawn as one surface with the video on it.
+const TRANSFORMERS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
+const DEPTH_MODEL = 'onnx-community/depth-anything-v2-small';
+const DEPTH_SIZE = [518, 294];      // the picture the model gets: both sides must be a multiple of 14
+const GRID = [259, 147];            // the surface's corners, across and down (every other dot of the depth map)
+const LENS = 138 * Math.PI / 180;   // the camera's lens: degrees from one side of the picture to the other (a wide, GoPro-style lens)
+// The model only knows what's nearer and what's farther. To make meters of that, two things are
+// pinned: the nearest stretch of the picture (the decks, by the camera) and the middle of the
+// picture (the DJ, in these studios). Everything else falls where the model puts it from those two.
+const NEAR = 0.45, DJ_AT = 1.0;     // meters: the decks nearest the camera, and the DJ
+const SPREAD_KEEP = 0.95;           // how much of the near and far readings is kept from frame to frame (steadier, but slower to follow a change of shot)
+const DEPTH_KEEP = 0.5;             // the same for each dot's distance: less flicker
+const EDGE_CUT = 0.06;              // where the distance jumps by more than this share between neighbours (the DJ's edge against the wall), the surface is cut, not stretched
+const MEAN = [0.485, 0.456, 0.406], SPREAD = [0.229, 0.224, 0.225];   // how the model wants its colours
+const depthCanvas = document.querySelector('#depth'), fpsShows = document.querySelector('#fps output');
+let capturing = false, depthReady = null, depthTimes = [];
+const depthNow = { meters: new Float32Array(DEPTH_SIZE[0] * DEPTH_SIZE[1]), lo: null, hi: null, picture: null, fresh: false, started: false, pivot: null, ms: 0 };
+
+function loadDepth() {
+  return depthReady ??= (async () => {
+    fpsShows.textContent = 'loading the depth model…';
+    const { AutoModel, Tensor, env } = await import(TRANSFORMERS);
+    env.allowLocalModels = false;
+    let model = null;
+    for (const [device, dtype] of navigator.gpu ? [['webgpu', 'fp16'], ['webgpu', 'fp32'], ['wasm', 'q8']] : [['wasm', 'q8']]) {
+      try { model = await AutoModel.from_pretrained(DEPTH_MODEL, { device, dtype }); depthNow.runsOn = device + ' ' + dtype; break; } catch (error) { console.warn('depth model', device, dtype, error); }
+    }
+    if (!model) throw new Error('the depth model would not load');
+    fpsShows.textContent = '–';
+    return { model, Tensor };
+  })();
+}
+
+async function startDepth() {
+  if (capturing) return;
+  capturing = true;
+  try {
+    const capture = await navigator.mediaDevices.getDisplayMedia({ video: { width: 1920, height: 1080, frameRate: 60 }, audio: false, preferCurrentTab: true });
+    const track = capture.getVideoTracks()[0];
+    track.onended = () => { capturing = false; depthCanvas.hidden = true; };
+    await track.restrictTo(await RestrictionTarget.fromElement(document.querySelector('#screen')));
+    const { model, Tensor } = await loadDepth();
+    const video = document.createElement('video');
+    video.muted = true;
+    video.srcObject = capture;
+    await video.play();
+    const [w, h] = DEPTH_SIZE, small = new OffscreenCanvas(w, h), smallContext = small.getContext('2d', { willReadFrequently: true });
+    const input = new Float32Array(3 * w * h);
+    let busy = false;
+    const onFrame = async () => {
+      video.requestVideoFrameCallback(onFrame);
+      if (busy || !playing || hold) return;   // one frame at a time; and none while paused or while YouTube's buttons are up
+      busy = true;
+      try {
+        const started = performance.now();
+        const picture = await createImageBitmap(video);   // the frame the depth is for, so the two always match
+        smallContext.drawImage(picture, 0, 0, w, h);
+        const dots = smallContext.getImageData(0, 0, w, h).data;
+        for (let i = 0, n = w * h; i < n; i++) for (let c = 0; c < 3; c++) input[c * n + i] = (dots[i * 4 + c] / 255 - MEAN[c]) / SPREAD[c];
+        const { predicted_depth } = await model({ pixel_values: new Tensor('float32', input, [1, 3, h, w]) });
+        const raw = predicted_depth.getData ? await predicted_depth.getData() : predicted_depth.data;
+        depthNow.ms = performance.now() - started;
+        takeDepth(raw, picture);
+      } catch (error) {
+        console.warn('depth', error);
+      } finally {
+        busy = false;
+      }
+    };
+    video.requestVideoFrameCallback(onFrame);
+  } catch (error) {
+    capturing = false;
+    console.warn('capture', error);
+    fpsShows.textContent = 'no capture';
+  }
+}
+
+// The model's numbers to meters: bigger means nearer, and it goes with one over the distance. The
+// two pins are read off this frame (the 2% nearest dots, from a sample; and the middle of the
+// picture) and kept steady from frame to frame.
+function takeDepth(raw, picture) {
+  const [w, h] = DEPTH_SIZE, sample = [], middle = [];
+  for (let i = 0; i < raw.length; i += 37) sample.push(raw[i]);
+  sample.sort((a, b) => a - b);
+  for (let y = Math.floor(h * 0.3); y < h * 0.6; y += 4) for (let x = Math.floor(w * 0.4); x < w * 0.6; x += 4) middle.push(raw[y * w + x]);
+  middle.sort((a, b) => a - b);
+  const near = sample[Math.floor(sample.length * 0.98)], dj = middle[Math.floor(middle.length / 2)];
+  depthNow.hi = depthNow.hi === null ? near : depthNow.hi * SPREAD_KEEP + near * (1 - SPREAD_KEEP);
+  depthNow.lo = depthNow.lo === null ? dj : depthNow.lo * SPREAD_KEEP + dj * (1 - SPREAD_KEEP);
+  const span = Math.max(1e-6, depthNow.hi - depthNow.lo), per = (1 / NEAR - 1 / DJ_AT) / span, meters = depthNow.meters, first = !depthNow.started;
+  for (let i = 0; i < raw.length; i++) {
+    const far = 1 / Math.max(1 / 12, 1 / DJ_AT + (raw[i] - depthNow.lo) * per);   // nothing farther than 12 m
+    meters[i] = first ? far : meters[i] * DEPTH_KEEP + far * (1 - DEPTH_KEEP);
+  }
+  depthNow.started = true;
+  depthNow.pivot = DJ_AT;   // the view turns around the DJ
+  depthNow.picture?.close();
+  depthNow.picture = picture;
+  depthNow.fresh = true;
+  const now = performance.now();
+  depthTimes = [...depthTimes.filter(time => now - time < 1000), now];
+  fpsShows.textContent = depthTimes.length;
+  depthCanvas.hidden = false;
+  redraw();
+}
+
+// ---- Drawing the surface ----
+// One grid of corners covering the picture; the graphics card sets each corner at its distance
+// along its line of sight through the lens, then draws it as the virtual camera sees it, through
+// the same lens. From the home position it lines up with the video exactly.
+let paintDepth = null;
+function createDepthPainter() {
+  const gl = depthCanvas.getContext('webgl2', { premultipliedAlpha: false });
+  const shader = (type, source) => {
+    const made = gl.createShader(type);
+    gl.shaderSource(made, '#version 300 es\n' + source);
+    gl.compileShader(made);
+    if (!gl.getShaderParameter(made, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(made));
+    return made;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, `
+    layout(location = 0) in vec2 spot;   // where this corner is in the picture, 0 to 1
+    uniform sampler2D meters;
+    uniform vec2 step;                   // one corner to the next
+    uniform float lens, aspect, zoom, pointSize;
+    uniform vec2 turn, shift;            // the view: turned round and tipped (radians), and slid
+    uniform vec3 pivot;
+    out vec2 uv;
+    out float edge;
+    out vec3 world;
+    float far(vec2 at) { return texture(meters, at).r; }
+    vec3 sight(vec2 at) {                // the line of sight through the lens to this spot of the picture
+      vec2 d = vec2(at.x - 0.5, (at.y - 0.5) / aspect);
+      float r = length(d), angle = r * lens;
+      return r > 1e-6 ? vec3(d / r * sin(angle), cos(angle)) : vec3(0.0, 0.0, 1.0);
+    }
+    void main() {
+      uv = spot;
+      float here = far(spot);
+      world = sight(spot) * here;
+      // How much the distance jumps to the neighbouring corners, as a share of its own.
+      float jump = max(max(abs(far(spot + vec2(step.x, 0.0)) - here), abs(far(spot - vec2(step.x, 0.0)) - here)),
+                       max(abs(far(spot + vec2(0.0, step.y)) - here), abs(far(spot - vec2(0.0, step.y)) - here)));
+      edge = jump / here;
+      // The virtual camera: turned about the pivot, then tipped.
+      vec3 d = world - pivot;
+      float right = pivot.x + d.x * cos(turn.x) - d.z * sin(turn.x), back = d.z * cos(turn.x) + d.x * sin(turn.x);
+      float low = pivot.y + d.y * cos(turn.y) - back * sin(turn.y), ahead = pivot.z + back * cos(turn.y) + d.y * sin(turn.y);
+      float off = max(length(vec2(right, low)), 1e-6), spread = atan(off, ahead) / lens / off * (1.0 + zoom);
+      vec2 screen = vec2(0.5 + right * spread + shift.x, 0.5 + low * spread * aspect + shift.y);
+      float away = max(length(vec3(right, low, ahead)), 0.05);
+      gl_Position = vec4((screen.x * 2.0 - 1.0) * away, (1.0 - screen.y * 2.0) * away, (min(away, 19.0) / 10.0 - 1.0) * away, away);
+      gl_PointSize = pointSize;
+    }`));
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `
+    precision highp float;
+    in vec2 uv;
+    in float edge;
+    in vec3 world;
+    uniform sampler2D picture;
+    uniform int mode;        // 0 = the video on it, 1 = plain gray, shaded, 2 = white (lines and points)
+    uniform float edgeCut;
+    out vec4 color;
+    void main() {
+      if (edge > edgeCut) discard;   // a jump in distance: cut there, rather than stretch a sheet across it
+      if (mode == 2) { color = vec4(1.0); return; }
+      if (mode == 1) { vec3 n = normalize(cross(dFdx(world), dFdy(world))); color = vec4(vec3(0.15 + 0.7 * abs(n.z)), 1.0); return; }
+      color = vec4(texture(picture, uv).rgb, 1.0);
+    }`));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const [gw, gh] = GRID, spots = new Float32Array(gw * gh * 2), triangles = [], lines = [];
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { spots[(y * gw + x) * 2] = x / (gw - 1); spots[(y * gw + x) * 2 + 1] = y / (gh - 1); }
+  for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) { const a = y * gw + x, b = a + 1, c = a + gw, d = c + 1; triangles.push(a, c, b, b, c, d); }
+  for (let y = 0; y < gh; y += 2) for (let x = 0; x < gw - 2; x += 2) lines.push(y * gw + x, y * gw + x + 2);   // a coarser grid of lines, every other corner
+  for (let x = 0; x < gw; x += 2) for (let y = 0; y < gh - 2; y += 2) lines.push(y * gw + x, (y + 2) * gw + x);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, spots, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const triangleBuffer = gl.createBuffer(), lineBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, lineBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(lines), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, triangleBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(triangles), gl.STATIC_DRAW);
+  const texture = (unit, filter) => {
+    const made = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, made);
+    for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, name, value);
+    return made;
+  };
+  const metersTexture = texture(0, gl.NEAREST), pictureTexture = texture(1, gl.LINEAR);
+  const at = name => gl.getUniformLocation(program, name);
+  gl.uniform1i(at('meters'), 0);
+  gl.uniform1i(at('picture'), 1);
+  gl.uniform2f(at('step'), 1 / (gw - 1), 1 / (gh - 1));
+  gl.uniform1f(at('lens'), LENS);
+  gl.uniform1f(at('aspect'), 16 / 9);
+  gl.uniform1f(at('edgeCut'), EDGE_CUT);
+  const spot = Object.fromEntries(['zoom', 'turn', 'shift', 'pivot', 'mode', 'pointSize'].map(name => [name, at(name)]));
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.POLYGON_OFFSET_FILL);
+  gl.polygonOffset(1, 1);   // the surface sits a touch behind its own lines
+  return () => {
+    const box = depthCanvas.getBoundingClientRect(), wide = Math.round(box.width * devicePixelRatio), tall = Math.round(box.height * devicePixelRatio);
+    if (depthCanvas.width !== wide || depthCanvas.height !== tall) [depthCanvas.width, depthCanvas.height] = [wide, tall];
+    gl.viewport(0, 0, wide, tall);
+    if (depthNow.fresh) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, metersTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, DEPTH_SIZE[0], DEPTH_SIZE[1], 0, gl.RED, gl.FLOAT, depthNow.meters);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, pictureTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, depthNow.picture);
+      depthNow.fresh = false;
+    }
+    // From the home position, where a cut is left the real video shows through (it lines up there);
+    // from anywhere else, the room around is black.
+    gl.clearColor(0, 0, 0, viewMoved() ? 1 : 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniform1f(spot.zoom, view.zoom);
+    gl.uniform2f(spot.turn, view.turn * Math.PI / 180, view.tip * Math.PI / 180);
+    gl.uniform2f(spot.shift, view.right, view.down);
+    gl.uniform3f(spot.pivot, 0, 0, depthNow.pivot ?? 1);
+    gl.uniform1f(spot.pointSize, 2 * devicePixelRatio);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, triangleBuffer);
+    gl.uniform1i(spot.mode, shown.source ? 0 : 1);
+    if (!shown.source && (shown.mesh || shown.points)) gl.colorMask(false, false, false, false);   // lines or points alone: the surface still hides what's behind it
+    gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_SHORT, 0);
+    gl.colorMask(true, true, true, true);
+    gl.uniform1i(spot.mode, 2);
+    if (shown.mesh) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, lineBuffer); gl.drawElements(gl.LINES, lines.length, gl.UNSIGNED_SHORT, 0); }
+    if (shown.points) gl.drawArrays(gl.POINTS, 0, gw * gh);
+  };
+}
+let redrawFrame = 0;
+function redraw() {
+  redrawFrame ||= requestAnimationFrame(() => {
+    redrawFrame = 0;
+    if (!depthNow.started) return;
+    try { (paintDepth ??= createDepthPainter())(); } catch (error) { console.warn('drawing', error); }
+  });
+}
+
+// ---- The virtual camera ----
+// Drag to turn round the DJ and tip over; right-drag to slide; the wheel zooms. Double-click or
+// "H" goes back to the real camera's own position.
+const VIEW_LIMITS = { turn: [-Infinity, Infinity], tip: [-30, 90], zoom: [-0.5, 1.5], right: [-0.5, 0.5], down: [-0.5, 0.5] };   // degrees, then shares of the picture
+const view = { turn: 0, tip: 0, zoom: 0, right: 0, down: 0 };
+const viewMoved = () => Object.values(view).some(value => value !== 0);
+let drag = null;
+const showHomeHint = () => stage.classList.toggle('away', viewMoved() && !drag);
+function moveView(changes) {
+  for (const [key, change] of Object.entries(changes)) {
+    const [least, most] = VIEW_LIMITS[key];
+    view[key] = Math.min(most, Math.max(least, view[key] + change));
+    if (key === 'turn') view.turn = ((view.turn + 180) % 360 + 360) % 360 - 180;
+  }
+  redraw();
+  showHomeHint();
+}
+function goHome() {
+  for (const key in view) view[key] = 0;
+  redraw();
+  showHomeHint();
+}
+stage.onpointerdown = event => {
+  if (event.target === playhead || (event.button !== 0 && event.button !== 2)) return;
+  drag = { slide: event.button === 2, x: event.clientX, y: event.clientY };
+  stage.setPointerCapture(event.pointerId);
+  showHomeHint();
+};
+stage.onpointermove = event => {
+  if (!drag) return;
+  const across = (event.clientX - drag.x) / stage.clientWidth, down = (event.clientY - drag.y) / stage.clientHeight;
+  Object.assign(drag, { x: event.clientX, y: event.clientY });
+  moveView(drag.slide ? { right: across, down } : { turn: across * 120, tip: down * 90 });
+};
+stage.onpointerup = stage.onpointercancel = () => { drag = null; showHomeHint(); };
+stage.oncontextmenu = event => event.preventDefault();
+stage.ondblclick = event => { if (event.target !== playhead) goHome(); };
+stage.addEventListener('wheel', event => { event.preventDefault(); moveView({ zoom: -event.deltaY / 1000 }); }, { passive: false });
+// The ring that stands in for the cursor over the picture.
+{
+  const pointer = document.querySelector('#pointer');
+  stage.addEventListener('pointermove', event => {
+    const box = stage.getBoundingClientRect();
+    pointer.style.left = event.clientX - box.left + 'px';
+    pointer.style.top = event.clientY - box.top + 'px';
+    pointer.classList.toggle('on', event.target !== playhead && getComputedStyle(event.target).cursor === 'none');
+  });
+  stage.addEventListener('pointerleave', () => pointer.classList.remove('on'));
+  stage.addEventListener('pointerdown', () => pointer.classList.add('down'));
+  for (const kind of ['pointerup', 'pointercancel']) stage.addEventListener(kind, () => pointer.classList.remove('down'));
+}
+
+// ---- Playing ----
+function setPlaying(value) {
+  playing = value;
+  hint.textContent = playing ? 'Space to pause' : 'Space to play';
+}
+// Press space to pause or play.
+function togglePlay() {
+  if (stopped) {   // YouTube ended it, so load it again where it was
+    showError('');
+    return loadVideo(videoId, Math.floor(playhead.value));
+  }
+  if (playing) {
+    if (hold) tell('seekTo', hold.until, true);   // paused before joining in: wait at the spot
+    hold = null;
+    tell('pauseVideo');
+  } else playFrom(+playhead.value);
+  setPlaying(!playing);
+}
+document.onkeydown = event => {
+  if (event.target.id === 'setsSearch' || event.target.closest?.('#wall')) return;   // typing there: spaces are letters
+  const alone = !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (event.key.toLowerCase() === 'h' && alone && event.target !== input) return goHome();
+  if (event.key !== ' ' || stage.hidden || event.target === errorX) return;
+  event.preventDefault();
+  if (!event.repeat) togglePlay();
+};
+</script>
+</body>
+</html>
